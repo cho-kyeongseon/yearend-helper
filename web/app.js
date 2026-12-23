@@ -5,6 +5,12 @@
  */
 "use strict";
 
+// 한 파일 HTML(연말정산 도우미.html)에는 데이터가 EMBEDDED로 들어 있고, 사이트에서는 파일로 불러온다.
+function loadData(name) {
+  if (window.EMBEDDED) return Promise.resolve(window.EMBEDDED[name]);
+  return fetch(`data/${name}.json`).then((r) => r.json());
+}
+
 let C = null;          // content.json
 let CHUNKS = [];       // chunks.json
 let R = null;          // 검색기
@@ -14,7 +20,8 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const nl = (s) => esc(s).replace(/\n/g, "<br>");
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const RESULT_ICON = { ok: "⭕", no: "❌", info: "ℹ️" };
+const VERDICT = { ok: "공제 가능", no: "공제 불가", info: "안내" };
+const locText = (p) => (typeof p === "string" ? p : `${p}쪽`); // checklist.py 의 loc 와 동일
 
 /* ============================================================ 검색 (rag.py 와 동일) */
 function tokenize(text) {
@@ -161,12 +168,15 @@ function matchFaq(text) {
 }
 
 const faqByQ = (q) => C.FAQS.find((f) => f.q === q);
-const refsText = (refs) => esc(refs.map(([d, p]) => `${C.DOC_TITLES[d]} ${p}쪽`).join(", "));
-const pageText = (d, p) => PAGES.get(C.DOCS[d] + "|" + p + "쪽");
+const refsText = (refs) => esc(refs.map(([d, p]) => `${C.DOC_TITLES[d]} ${locText(p)}`).join(", "));
+const pageText = (d, p) => PAGES.get(C.DOCS[d] + "|" + locText(p));
 
 /* ============================================================ 탭 */
 function showTab(name) {
-  document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach((t) => {
+    t.classList.toggle("active", t.dataset.tab === name);
+    t.setAttribute("aria-selected", t.dataset.tab === name);
+  });
   document.querySelectorAll(".panel").forEach((p) => { p.hidden = p.id !== "panel-" + name; });
   if (name === "chat") scrollRoom();
   try { localStorage.setItem("tab", name); } catch (e) { /* 저장 안 돼도 무관 */ }
@@ -179,7 +189,7 @@ function renderGroups() {
   $("#groups").innerHTML = C.GROUPS.map((g) => {
     const keys = Object.keys(C.ITEMS).filter((k) => C.ITEMS[k].group === g);
     return `<div class="grp">${esc(g)}</div><div class="items">` + keys.map((k) =>
-      `<button class="item ${C.ITEMS[k].kind === "소득공제" ? "inc" : "tax"}" data-item="${k}">${esc(C.ITEMS[k].label)}</button>`).join("") + "</div>";
+      `<button class="item" data-item="${k}">${esc(C.ITEMS[k].label)}<small>${esc(C.ITEMS[k].kind)}</small></button>`).join("") + "</div>";
   }).join("");
   $("#groups").addEventListener("click", (e) => {
     const b = e.target.closest("[data-item]");
@@ -195,28 +205,28 @@ function pickItem(key) {
 }
 
 function renderRefs(refs) {
-  return "<p><b>근거 자료</b></p>" + refs.map(([d, p]) =>
-    `<details><summary>📄 ${esc(C.DOC_TITLES[d])} ${p}쪽</summary><div class="hit-snip">${esc(pageText(d, p) || "(원문을 찾지 못했습니다)")}</div></details>`).join("");
+  return `<p class="lb">근거 자료</p>` + refs.map(([d, p]) =>
+    `<details class="ref"><summary>${esc(C.DOC_TITLES[d])} ${locText(p)}</summary><div class="hit-snip">${esc(pageText(d, p) || "(원문을 찾지 못했습니다)")}</div></details>`).join("");
 }
 
 function renderFlow() {
   const item = C.ITEMS[CL.item];
-  const color = item.kind === "소득공제" ? "var(--green)" : "var(--blue)";
-  let html = `<div class="cl-head" style="color:${color}">✔ ${esc(item.title)}</div>`;
+  let html = `<h2 class="cl-head">${esc(item.title)}</h2>`;
+  const show = () => { $("#flow").innerHTML = `<div class="card">${html}</div>`; };
   let nid = item.start, step = 0;
   while (item.nodes[nid].q !== undefined) {
     const n = item.nodes[nid];
     const chosen = CL.answers[step];
-    html += `<div class="cl-q cl-mark"><b>Q${step + 1}.</b>${esc(n.q)}${n.hint ? `<div class="cl-hint">※ ${esc(n.hint)}</div>` : ""}</div>
-      <div class="yn"><button class="${chosen === "yes" ? "chosen" : ""}" data-step="${step}" data-val="yes">네</button>
-      <button class="${chosen === "no" ? "chosen" : ""}" data-step="${step}" data-val="no">아니오</button></div>`;
-    if (!chosen) { $("#flow").innerHTML = html; return; }
+    html += `<div class="cl-q cl-mark"><span class="num">${step + 1}</span>${esc(n.q)}${n.hint ? `<div class="cl-hint">${esc(n.hint)}</div>` : ""}</div>
+      <div class="yn"><button class="opt" aria-pressed="${chosen === "yes"}" data-step="${step}" data-val="yes">네</button>
+      <button class="opt" aria-pressed="${chosen === "no"}" data-step="${step}" data-val="no">아니오</button></div>`;
+    if (!chosen) { show(); return; }
     nid = n[chosen]; step++;
   }
   const r = item.nodes[nid];
-  html += `<div class="cl-res cl-mark ${r.result}"><div class="t">${RESULT_ICON[r.result]} ${esc(r.title)}</div>${esc(r.text)}</div>`
-    + renderRefs(r.refs) + `<button class="ghost" data-reset="1">↺ 처음부터 다시</button>`;
-  $("#flow").innerHTML = html;
+  html += `<div class="cl-res cl-mark ${r.result}"><div class="t"><span class="verdict">${VERDICT[r.result]}</span>${esc(r.title)}</div>${esc(r.text)}</div>`
+    + renderRefs(r.refs) + `<button class="btn-l" data-reset="1">처음부터 다시</button>`;
+  show();
 }
 
 function onFlowClick(e) {
@@ -240,16 +250,16 @@ function renderSearch(q) {
   const r = search(q);
   let html = "";
   if (!r.found) {
-    html += `<div class="warn">넣어 둔 자료에서 이 질문과 잘 맞는 내용을 찾지 못했습니다. 단어를 바꿔 다시 찾아보시거나, 국세청 홈택스·국세상담센터(☎126)에서 확인하세요.</div>`;
+    html += `<div class="warn">넣어 둔 자료에서 이 질문과 잘 맞는 내용을 찾지 못했습니다. 단어를 바꿔 다시 찾아보시거나, 국세청 홈택스·국세상담센터(126)에서 확인하세요.</div>`;
     if (!r.results.length) { box.innerHTML = html; return; }
     html += `<p class="muted">그나마 가까운 자료:</p>`;
   } else if (r.keywords.length) html += `<p class="muted">찾은 핵심 단어: ${esc(r.keywords.join(", "))}</p>`;
-  const card = (h, i) => `<div class="hit-src">${i}. 📄 ${esc(h.source)} · ${esc(h.loc)}</div><div class="hit-snip">${highlight(h.snippet, r.keywords)}</div>`;
-  r.results.slice(0, 3).forEach((h, i) => {
-    html += card(h, i + 1) + `<details><summary>이 부분 전체 보기</summary><div class="hit-snip">${highlight(h.text, r.keywords)}</div></details>`;
+  const card = (h) => `<div class="hit-src">${esc(h.source)} <span class="src">${esc(h.loc)}</span></div><div class="hit-snip">${highlight(h.snippet, r.keywords)}</div>`;
+  r.results.slice(0, 3).forEach((h) => {
+    html += `<div class="hit">${card(h)}<details class="more"><summary>이 부분 전체 보기</summary><div class="hit-snip">${highlight(h.text, r.keywords)}</div></details></div>`;
   });
   if (r.results.length > 3) {
-    html += `<details><summary>다른 관련 자료 ${r.results.length - 3}건</summary><div>` + r.results.slice(3).map((h, i) => card(h, i + 4)).join("") + "</div></details>";
+    html += `<details class="more"><summary>다른 관련 자료 ${r.results.length - 3}건</summary><div>` + r.results.slice(3).map((h) => card(h)).join("") + "</div></details>";
   }
   box.innerHTML = html;
 }
@@ -258,13 +268,13 @@ function renderSearch(q) {
 const BOT_NAME = "연말정산 도우미";
 const GREET = /^(안녕|하이|헬로|hello|hi|ㅎㅇ|반가)/i;
 const THANKS = /(고마|감사|땡큐|thx|ㄱㅅ)/i;
-const GREETING = "안녕하세요! 연말정산 도우미예요 🧾\n궁금한 걸 편하게 물어봐 주세요.\n\n"
+const GREETING = "안녕하세요! 연말정산 도우미예요.\n궁금한 걸 편하게 물어봐 주세요.\n\n"
   + "예) \"부모님 부양가족 공제 조건이 뭐야?\"\n      \"피부과 비용도 공제돼?\"\n      \"월세도 공제돼?\"";
 const DEFAULT_QR = [
   ["부모님 공제 조건", ["ask", "부모님 부양가족 공제 조건이 뭐야?"]],
   ["월세 세액공제", ["ask", "월세 세액공제 받을 수 있어?"]],
   ["의료비 공제", ["ask", "의료비 공제 기준 알려줘"]],
-  ["❓ 자주 묻는 질문", ["faqlist"]],
+  ["자주 묻는 질문", ["faqlist"]],
 ];
 const CHAT = { msgs: [], flow: null, qr: DEFAULT_QR };
 
@@ -282,39 +292,39 @@ function chatInit() {
 
 function saySnippets(result, n) {
   for (const h of result.results.slice(0, n)) {
-    say("bot", `<div class="kk-snip-src">📄 ${esc(h.source)} · ${esc(h.loc)}</div>${highlight(h.snippet, result.keywords).replace(/\n/g, "<br>")}`);
+    say("bot", `<div class="kk-snip-src">${esc(h.source)} · ${esc(h.loc)}</div>${highlight(h.snippet, result.keywords).replace(/\n/g, "<br>")}`);
   }
 }
 
 function saySummary(key) {
-  say("bot", `<div class="kk-title">📌 ${esc(C.ITEMS[key].title)}</div>${nl(C.SUMMARY[key])}<div class="kk-src">근거: ${refsText(itemRefs(key))}</div>`);
+  say("bot", `<div class="kk-title">${esc(C.ITEMS[key].title)}</div>${nl(C.SUMMARY[key])}<div class="kk-src">근거: ${refsText(itemRefs(key))}</div>`);
 }
 
 function sayFaq(f) {
   const cases = (f.cases || []).map(([kind, lines]) =>
     `<div class="kk-case ${kind}"><div class="h">${C.CASE_LABELS[kind]}</div><ul>${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></div>`).join("");
-  const note = f.note ? `<div class="kk-note">※ ${esc(f.note)}</div>` : "";
-  say("bot", `<div class="kk-res ${f.result}"><div class="kk-title">${RESULT_ICON[f.result]} ${esc(f.title)}</div>${nl(f.text)}</div>${cases}${note}<div class="kk-src">근거: ${refsText(f.refs)}</div>`);
-  let qr = [["📄 근거 원문", ["page", f.q]]];
-  if (f.item) qr = qr.concat([["✅ 내 상황 확인", ["flow", f.item]], ["📌 요건 정리", ["summary", f.item]]]);
-  CHAT.qr = qr.concat([["❓ 다른 질문", ["faqlist"]]]);
+  const note = f.note ? `<div class="kk-note">${esc(f.note)}</div>` : "";
+  say("bot", `<div class="kk-res ${f.result}"><span class="verdict">${VERDICT[f.result]}</span><div class="kk-title">${esc(f.title)}</div>${nl(f.text)}</div>${cases}${note}<div class="kk-src">근거: ${refsText(f.refs)}</div>`);
+  let qr = [["근거 원문", ["page", f.q]]];
+  if (f.item) qr = qr.concat([["내 상황 확인", ["flow", f.item]], ["요건 정리", ["summary", f.item]]]);
+  CHAT.qr = qr.concat([["다른 질문", ["faqlist"]]]);
 }
 
 function sayPage(f) {
   const kws = keywords(f.q).concat(keywords(f.title), f.keys.flat());
   for (const [d, p] of f.refs.slice(0, 2)) {
     const body = pageText(d, p);
-    if (body) say("bot", `<div class="kk-snip-src">📄 ${esc(C.DOC_TITLES[d])} ${p}쪽</div>${highlight(bestWindow(body, kws, 7), kws).replace(/\n/g, "<br>")}`);
+    if (body) say("bot", `<div class="kk-snip-src">${esc(C.DOC_TITLES[d])} ${locText(p)}</div>${highlight(bestWindow(body, kws, 7), kws).replace(/\n/g, "<br>")}`);
   }
 }
 
 function reply(text) {
   const key = matchItem(text);
   if (!key && text.length < 20 && GREET.test(text)) {
-    say("bot", nl("안녕하세요! 😊 어떤 공제가 궁금하세요?\n아래 버튼을 누르거나 편하게 물어봐 주세요.")); CHAT.qr = DEFAULT_QR; return;
+    say("bot", nl("안녕하세요! 어떤 공제가 궁금하세요?\n아래 버튼을 누르거나 편하게 물어봐 주세요.")); CHAT.qr = DEFAULT_QR; return;
   }
   if (!key && THANKS.test(text)) {
-    say("bot", nl("천만에요! 또 궁금한 게 있으면 언제든 물어봐 주세요 🙌")); CHAT.qr = DEFAULT_QR; return;
+    say("bot", nl("천만에요! 또 궁금한 게 있으면 언제든 물어봐 주세요.")); CHAT.qr = DEFAULT_QR; return;
   }
   const f = matchFaq(text);
   if (f) { sayFaq(f); return; }
@@ -323,16 +333,16 @@ function reply(text) {
   const result = search(key ? `${C.ITEMS[key].title} ${text}` : text);
   if (key) {
     saySummary(key);
-    if (result.found) { say("bot", "관련된 자료 원문도 함께 보여 드릴게요 👇"); saySnippets(result, 2); }
+    if (result.found) { say("bot", "관련된 자료 원문도 함께 보여 드릴게요."); saySnippets(result, 2); }
     say("bot", nl("내 상황에 해당하는지 질문 몇 개로 확인해 볼까요?"));
-    CHAT.qr = [["✅ 내 상황 확인", ["flow", key]]].concat(DEFAULT_QR.slice(0, 3));
+    CHAT.qr = [["내 상황 확인", ["flow", key]]].concat(DEFAULT_QR.slice(0, 3));
   } else if (result.found) {
-    say("bot", "자료에서 관련 내용을 찾았어요. 원문을 확인해 보세요 👇");
+    say("bot", "자료에서 관련 내용을 찾았어요. 원문을 확인해 보세요.");
     saySnippets(result, 3);
     say("bot", nl("공제 항목 이름(예: 부모님 공제, 월세, 의료비)을 넣어 물어보시면\n요건을 정리해서 알려 드릴 수 있어요."));
     CHAT.qr = DEFAULT_QR;
   } else {
-    say("bot", nl("죄송해요, 넣어 둔 자료에서 맞는 내용을 찾지 못했어요 😥\n다른 말로 바꿔 물어보시거나 국세상담센터(☎126)에 문의해 주세요."));
+    say("bot", nl("죄송해요, 넣어 둔 자료에서 맞는 내용을 찾지 못했어요.\n다른 말로 바꿔 물어보시거나 국세상담센터(126)에 문의해 주세요."));
     CHAT.qr = DEFAULT_QR;
   }
 }
@@ -340,13 +350,13 @@ function reply(text) {
 function askNode() {
   const fl = CHAT.flow, item = C.ITEMS[fl.item], n = item.nodes[fl.node];
   if (n.q !== undefined) {
-    say("bot", `<span class="kk-q">Q${fl.step}.</span> ${nl(n.q)}${n.hint ? `<div class="kk-hint">※ ${esc(n.hint)}</div>` : ""}`);
+    say("bot", `<span class="kk-q">Q${fl.step}.</span> ${nl(n.q)}${n.hint ? `<div class="kk-hint">${esc(n.hint)}</div>` : ""}`);
     CHAT.qr = [["네", ["ans", "yes"]], ["아니오", ["ans", "no"]], ["그만하기", ["stop"]]];
     return;
   }
-  say("bot", `<div class="kk-res ${n.result}"><div class="kk-title">${RESULT_ICON[n.result]} ${esc(n.title)}</div>${nl(n.text)}</div><div class="kk-src">근거: ${refsText(n.refs)}</div>`);
+  say("bot", `<div class="kk-res ${n.result}"><span class="verdict">${VERDICT[n.result]}</span><div class="kk-title">${esc(n.title)}</div>${nl(n.text)}</div><div class="kk-src">근거: ${refsText(n.refs)}</div>`);
   say("bot", nl("다른 것도 궁금하면 편하게 물어봐 주세요!"));
-  CHAT.qr = [["🔁 다시 확인하기", ["flow", fl.item]]].concat(DEFAULT_QR.slice(0, 3));
+  CHAT.qr = [["다시 확인하기", ["flow", fl.item]]].concat(DEFAULT_QR.slice(0, 3));
   CHAT.flow = null;
 }
 
@@ -378,15 +388,15 @@ function onQr(label, action) {
     say("bot", nl("네, 확인을 멈출게요. 궁금한 걸 편하게 물어봐 주세요!"));
     CHAT.qr = DEFAULT_QR;
   } else if (kind === "page") {
-    say("bot", "근거가 된 자료 원문이에요 👇");
+    say("bot", "근거가 된 자료 원문이에요.");
     sayPage(faqByQ(action[1]));
     const rest = CHAT.qr.filter((b) => b[1][0] !== "page");
     CHAT.qr = rest.length ? rest : DEFAULT_QR;
   } else if (kind === "summary") {
     saySummary(action[1]);
-    CHAT.qr = [["✅ 내 상황 확인", ["flow", action[1]]]].concat(DEFAULT_QR.slice(0, 3));
+    CHAT.qr = [["내 상황 확인", ["flow", action[1]]]].concat(DEFAULT_QR.slice(0, 3));
   } else if (kind === "faqlist") {
-    say("bot", nl("많이 물어보시는 질문이에요. 궁금한 걸 눌러 보세요 👇\n이 밖에도 미용·성형, 치과, 안경, 한의원, 라식, 건강검진, 산후조리원, 교복, 대학원, 확정일자 등을 물어보실 수 있어요."));
+    say("bot", nl("많이 물어보시는 질문이에요. 궁금한 걸 눌러 보세요.\n이 밖에도 미용·성형, 치과, 안경, 한의원, 라식, 건강검진, 산후조리원, 교복, 대학원, 확정일자 등을 물어보실 수 있어요."));
     CHAT.qr = C.POPULAR.map(([lb, q]) => [lb, ["ask", q]]);
   }
   renderChat();
@@ -401,7 +411,7 @@ function renderChat() {
     const time = next !== msg.role ? `<span class="kk-time">${msg.time}</span>` : "";
     const bubble = `<div class="kk-bubble">${msg.html}</div>`;
     if (msg.role === "me") html += `<div class="kk-row me${start ? " start" : ""}"><div class="kk-line">${time}${bubble}</div></div>`;
-    else if (start) html += `<div class="kk-row bot start"><div class="kk-ava">🧾</div><div><div class="kk-name">${BOT_NAME}</div><div class="kk-line">${bubble}${time}</div></div></div>`;
+    else if (start) html += `<div class="kk-row bot start"><div><div class="kk-name">${BOT_NAME}</div><div class="kk-line">${bubble}${time}</div></div></div>`;
     else html += `<div class="kk-row bot cont"><div class="kk-line">${bubble}${time}</div></div>`;
   });
   $("#room").innerHTML = html;
@@ -414,8 +424,8 @@ function scrollRoom() { const r = $("#room"); r.scrollTop = r.scrollHeight; }
 /* ============================================================ 시작 */
 async function main() {
   const [content, chunks] = await Promise.all([
-    fetch("data/content.json").then((r) => r.json()),
-    fetch("data/chunks.json").then((r) => r.json()),
+    loadData("content"),
+    loadData("chunks"),
   ]);
   C = content; CHUNKS = chunks;
   R = new Retriever(CHUNKS);
@@ -426,6 +436,8 @@ async function main() {
 
   // 탭
   document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => showTab(t.dataset.tab)));
+  // 내 공제 찾기
+  finderInit();
   // 체크리스트
   renderGroups();
   $("#flow").addEventListener("click", onFlowClick);
@@ -449,9 +461,9 @@ async function main() {
   chatInit();
 
   $("#loading").hidden = true;
-  let tab = "chat";
-  try { tab = localStorage.getItem("tab") || "chat"; } catch (e) { /* 무관 */ }
-  showTab(["chat", "check", "search"].includes(tab) ? tab : "chat");
+  let tab = "find";
+  try { tab = localStorage.getItem("tab") || "find"; } catch (e) { /* 무관 */ }
+  showTab(["find", "chat", "check", "search"].includes(tab) ? tab : "find");
 }
 
 main().catch((err) => {
