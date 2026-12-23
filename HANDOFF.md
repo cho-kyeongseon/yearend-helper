@@ -110,3 +110,4 @@
 - `web/finder.js`: '내 공제 찾기' 탭. 질문(F_STEPS)·판단 규칙(F_RULES)·서류·준비 순서·전달 메모. 답은 브라우저 sessionStorage에만 저장한다. 연도를 바꿀 때 `Y`와 규칙의 금액을 고친다. Streamlit 앱에는 이 탭이 없다.
 - 디자인: 홈페이지 폴더의 `모노톤.md`(도구 화면은 10-1)를 `web/style.css`와 `app.py`에 적용했다. 이모지는 모두 뺐다. Streamlit 강조색은 `.streamlit/config.toml`.
 - 확인: 무작위 답 4,000건으로 결과 화면 오류 없음, 네 탭 PC·휴대폰 폭·어두운 화면, 더블클릭용 HTML, Streamlit 체크리스트·상담 동작.
+- 배포: 커밋 b0ffbc0을 main에 푸시했고, Vercel 사이트의 화면·내용 파일이 USB 파일과 같은 것과 첫 화면이 열리는 것을 확인했다.
